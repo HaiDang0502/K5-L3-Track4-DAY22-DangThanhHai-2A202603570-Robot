@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Robot 3D Perception Demo</title>
+<meta name="claude:search" content="Interactive demo of a robot 3D perception lab: a top-down LiDAR viewer where you switch ground threshold and DBSCAN eps and watch boxes, lost low obstacles and precision/recall change. Also a rotatable camera point cloud, depth alignment bars, sweep heatmaps, stereo SGBM depth maps and RGB-D interpolation results. Looks like a dark sensor debugging viewer, similar to RViz.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a lab result shown to coach and classmates, dense and exact
+   IDEA a sensor debugging viewer (RViz-style) at night: points, boxes, readouts
+   PICTURE the top-down LiDAR frame, redrawn live for every threshold/eps pair
+   COLOUR deep sea ground, sky for detections, pink for errors, amber for low obstacles
+   TYPE Hanken Grotesk 300 large figures + Hanken Grotesk text
+   LAYOUT laptop: header with figures, then viewer with readout panel; phone: title, viewer, controls, readout */
+:root{color-scheme:dark;--bg:#0a2540;--deep:#071a2e;--panel:#0e2f50;--line:#24496f;--ink:#f2f6fb;--dim:#9db4cc;--sky:#8fd3ff;--pink:#ff5c8a;--amber:#ffb400;--white:#fff}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,3.5vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,52px);font-weight:800;line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h2{font-size:clamp(22px,2.4vw,30px);font-weight:800;line-height:1.1;letter-spacing:-.01em;margin:0 0 8px;text-wrap:balance}
+p{margin:0 0 12px;max-width:68ch}
+.lead{font-size:17px;color:var(--dim)}
+.lead b{color:var(--ink)}
+.head{display:grid;gap:24px;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:end}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line)}
+.figs div{background:var(--bg);padding:12px 14px}
+.figs b{display:block;font-weight:300;font-size:clamp(30px,3.4vw,42px);line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.figs span{font-size:14px;color:var(--dim)}
+.viewer{display:grid;grid-template-columns:minmax(0,1fr) 300px;border:1px solid var(--line);background:var(--deep)}
+.fig{position:relative;min-height:340px}.fig>svg,.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+#bev{height:min(72vh,640px);cursor:grab;touch-action:none}
+#bev.drag{cursor:grabbing}
+.side{border-left:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:14px;background:var(--panel)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctl label{font-size:14px;color:var(--dim);width:100%}
+.seg{display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{flex:1 0 auto}
+button{font:inherit;font-size:15px;min-height:44px;min-width:52px;padding:0 12px;background:transparent;color:var(--ink);border:0;cursor:pointer;font-variant-numeric:tabular-nums}
+.seg button+button{border-left:1px solid var(--line)}
+button:hover{background:#163c63}
+button:focus-visible{outline:2px solid var(--sky);outline-offset:-2px}
+button[aria-pressed=true]{background:var(--sky);color:var(--deep);font-weight:600}
+.presets button{border:1px solid var(--line);border-radius:8px;font-size:14px}
+.read{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.read div{border-top:1px solid var(--line);padding-top:6px}
+.read b{display:block;font-size:26px;font-weight:300;line-height:1.1;font-variant-numeric:tabular-nums}
+.read span{font-size:13px;color:var(--dim)}
+.note{font-size:14px;color:var(--dim);margin:0}
+.key{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--dim)}
+.key i{display:inline-block;width:12px;height:12px;margin-right:5px;vertical-align:-1px;border-radius:2px}
+.alt{background:var(--deep)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3vw,40px)}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+figure{margin:0}
+figure img{width:100%;max-width:100%;display:block;image-rendering:pixelated;border:1px solid var(--line)}
+figcaption{font-size:14px;color:var(--dim);margin-top:6px}
+#cloud{aspect-ratio:4/3;min-height:0;border:1px solid var(--line);cursor:grab;touch-action:none;background:#05121f}
+.bars{display:grid;gap:6px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:14px}
+.bar .t{height:18px;background:#163c63;position:relative}
+.bar .t i{position:absolute;inset:0 auto 0 0;background:var(--dim)}
+.bar.best .t i{background:var(--sky)}
+.bar em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.grp{font-size:14px;font-weight:600;margin:14px 0 4px}
+.heat{display:grid;grid-template-columns:4em repeat(3,minmax(0,1fr));gap:3px;font-size:14px}
+.heat div{text-align:center;padding:4px 0;color:var(--dim)}
+.heat button{min-height:44px;border-radius:4px;color:var(--deep);font-weight:600}
+.heat button.lo{color:var(--ink)}
+.heat button.on{outline:3px solid var(--white);outline-offset:-3px}
+.heat button[data-tag]::after{content:attr(data-tag);display:block;font-size:13px;font-weight:400;line-height:1}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-weight:600;color:var(--dim)}
+th:first-child,td:first-child{text-align:left}
+tr.pick td{color:var(--sky);font-weight:600}
+code{font-size:14px;background:var(--panel);padding:2px 6px;border-radius:4px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--deep);border:1px solid var(--line);padding:14px;font-size:14px;margin:0}
+footer{color:var(--dim);font-size:14px}
+@media(max-width:900px){.viewer{grid-template-columns:minmax(0,1fr)}.side{border-left:0;border-top:1px solid var(--line)}.head{grid-template-columns:minmax(0,1fr)}#bev{height:min(62vh,520px)}}
+@media(max-width:600px){.two,.three{grid-template-columns:minmax(0,1fr)}table{font-size:13px}th,td{padding:6px 4px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap head">
+  <div>
+    <h1>Robot nhận thức 3D: chọn ngưỡng để không xoá mất vật thấp</h1>
+    <p class="lead">Demo bài lab Day 22, nhánh Robot. Mọi hình và số đều sinh từ code TODO 1–9 của bài và từ <code>results.json</code>. Cấu hình đã chọn trên seed 0–4 là <b>threshold 0.1, eps 0.4</b>: F1 thấp hơn nhưng giữ được phần lớn chướng ngại thấp.</p>
+  </div>
+  <div class="figs" id="figs"></div>
+</div></header>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>LiDAR từ trên xuống: seed 5 (giữ lại), bán kính 40 m</h2>
+  <p class="note" style="margin-bottom:12px">Đổi threshold và eps để chạy lại RANSAC mặt đường, DBSCAN và chấm box. Kéo để di chuyển, cuộn hoặc chụm để phóng to, bấm đúp để đặt lại.</p>
+  <div class="viewer">
+    <div class="fig" id="bev"><canvas></canvas></div>
+    <aside class="side">
+      <div class="ctl"><label id="thrL">Ngưỡng mặt đường (m)</label><div class="seg" id="thr" role="group" aria-labelledby="thrL"></div></div>
+      <div class="ctl"><label id="epsL">DBSCAN eps (m)</label><div class="seg" id="eps" role="group" aria-labelledby="epsL"></div></div>
+      <div class="ctl presets" id="presets"></div>
+      <div class="read" id="read"></div>
+      <div class="key">
+        <span><i style="background:var(--sky)"></i>box đúng (TP)</span>
+        <span><i style="border:2px solid var(--pink)"></i>box thừa (FP)</span>
+        <span><i style="border:2px dashed var(--white)"></i>box nhãn</span>
+        <span><i style="background:var(--amber)"></i>vật thấp còn giữ</span>
+        <span><i style="background:var(--pink)"></i>điểm vật bị xoá nhầm</span>
+        <span><i style="background:#3d6a92"></i>mặt đường</span>
+      </div>
+    </aside>
+  </div>
+</div></section>
+
+<section class="band alt"><div class="wrap two">
+  <div>
+    <h2>Quét 12 cấu hình trên seed 0–4: F1 cao nhất là cấu hình xoá vật thấp nhiều nhất</h2>
+    <p class="note">Bấm một ô để xem cấu hình đó ở trình xem phía trên. Màu càng sáng là giá trị càng tốt (F1 cao, tỉ lệ mất thấp).</p>
+    <div class="grp">F1 trung bình, seed 0–4</div><div class="heat" id="heatF1"></div>
+    <div class="grp">Tỉ lệ điểm vật thấp bị xoá, seed 0–4</div><div class="heat" id="heatLow"></div>
+  </div>
+  <div>
+    <h2>Báo cáo trên seed 5–9</h2>
+    <div class="scroll"><table id="held"></table></div>
+    <p class="note" style="margin-top:12px">Threshold 0.3 đạt F1 cao vì xoá luôn chướng ngại thấp, mà vật thấp không có box nhãn nên không bị tính FN. Với robot phải tránh vật thấp, lỗi này bị chỉ số che mất. Threshold 0.1 đổi lại recall thấp hơn (0.630 so với 0.804).</p>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+  <div>
+    <h2>Camera đầu robot: ảnh depth thành đám mây điểm</h2>
+    <p class="note">Cảnh MuJoCo seed 0, 320 × 240, camera cao 1.25 m, nghiêng xuống 8°. Back-project (TODO 1) cho <span id="npts"></span> điểm; chiếu ngược lại (TODO 2) ra đúng depth, sai số 0 m. Kéo để xoay đám mây điểm.</p>
+    <div class="three" style="margin-top:12px">
+      <figure><img id="imRgb" alt="Ảnh RGB từ camera đầu robot"><figcaption>Ảnh RGB</figcaption></figure>
+      <figure><img id="imDepth" alt="Ảnh depth thật"><figcaption id="capDepth">Depth thật</figcaption></figure>
+      <figure><img id="imLeft" alt="Ảnh trái có kết cấu cho stereo"><figcaption>Ảnh có kết cấu (stereo)</figcaption></figure>
+    </div>
+  </div>
+  <div class="fig" id="cloud"><canvas></canvas></div>
+</div></section>
+
+<section class="band alt"><div class="wrap two">
+  <div>
+    <h2>Mô hình tương đối phải căn trong không gian disparity</h2>
+    <p class="note">AbsRel trên seed 0 (thấp hơn là tốt hơn). Predictor <code>relative</code> trả inverse depth <code>a/depth + b</code>, nên chỉ khớp <code>s·pred + t ≈ 1/gt</code> mới bỏ hết sai số hệ thống.</p>
+    <div id="bars"></div>
+  </div>
+  <div>
+    <div class="two" style="gap:12px">
+      <figure><img id="imMed" alt="Bản đồ sai số tương đối sau median scaling"><figcaption>Sai số |pred − gt|/gt sau <code>median</code></figcaption></figure>
+      <figure><img id="imLsq" alt="Bản đồ sai số tương đối sau lsq_disparity"><figcaption>Sau <code>lsq_disparity</code></figcaption></figure>
+    </div>
+    <p class="note" style="margin-top:8px">Thang màu 0 → 30 %. Sau <code>median</code>, sai số đổi theo khoảng cách (gần và xa lệch nhiều); sau <code>lsq_disparity</code> chỉ còn nhiễu 5 %.</p>
+    <div class="grp">Căn bằng điểm LiDAR thưa (predictor relative, seed 0–4)</div>
+    <div class="scroll"><table id="sparse"></table></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+  <div>
+    <h2>Stereo SGBM hỏng trên mặt màu phẳng</h2>
+    <p class="note" id="stNote"></p>
+    <div class="two" style="gap:12px;margin-top:12px">
+      <figure><img id="imTex" alt="Depth SGBM trên ảnh có kết cấu"><figcaption>Có kết cấu</figcaption></figure>
+      <figure><img id="imFlat" alt="Depth SGBM trên ảnh màu phẳng"><figcaption>Màu phẳng</figcaption></figure>
+    </div>
+    <div class="grp">xyz_p95 (m) trên seed 0–4, chọn ô nhỏ nhất có độ phủ ≥ 0.8</div>
+    <div class="heat" id="heatSt"></div>
+  </div>
+  <div>
+    <h2>TUM RGB-D thật: RMSE và p95 xếp hạng ngược nhau</h2>
+    <p class="note">8 khung thật, điền depth dày từ 1 / 5 / 10 % điểm. <code>linear</code> có RMSE thấp hơn nhưng p95 cao gấp đôi vì bắc cầu qua mép vật, tạo điểm bay. Robot nên tin p95.</p>
+    <div class="scroll"><table id="tum"></table></div>
+  </div>
+</div></section>
+
+<footer class="band alt"><div class="wrap">
+  <p>Tái tạo dữ liệu của trang này từ thư mục <code>src/robot</code>:</p>
+  <pre>python run_all.py all
+python run_all.py ground --seeds 5 6 7 8 9 --threshold 0.1 --eps 0.4 --out results/ground_choice.json
+python demo/build_demo_data.py</pre>
+  <p style="margin-top:12px">Cảnh MuJoCo và khung LiDAR tổng hợp từ repo mô phỏng <code>track4-sim-resources</code> của Track 4. Mẫu TUM RGB-D freiburg1_xyz, CC BY 4.0.</p>
+</div></footer>
+
+<script src="data.js"></script>
+<script>
+{
+const D = window.DEMO, R = D.results, L = D.lidar, C = D.camera;
+const $ = id => document.getElementById(id);
+const f3 = v => v.toFixed(3), pct = v => (v * 100).toFixed(1) + ' %';
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const i16 = s => new Int16Array(bytes(s).buffer);
+const key = (t, e) => t + '/' + e;
+const TAGS = {'0.1/0.4': 'đã chọn', '0.15/0.6': 'mặc định', '0.3/0.8': 'F1 cao nhất'};
+const H = R.heldout;
+
+// header figures (held-out seeds 5-9)
+$('figs').innerHTML = [
+  [f3(H.choice.f1), 'F1 cấu hình chọn, seed 5–9'],
+  [pct(H.choice.low_obstacle_points_lost), 'vật thấp bị xoá (chọn)'],
+  [pct(H.tuned.low_obstacle_points_lost), 'vật thấp bị xoá (F1 cao nhất)'],
+  [R.depth.relative.lsq_disparity.abs_rel.toFixed(4), 'AbsRel relative, lsq_disparity'],
+].map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
+
+// ---------- LiDAR BEV
+const xy = i16(L.xy), zz = i16(L.z), lab = bytes(L.label), N = L.n;
+const masks = {}; for (const k in L.ground) masks[k] = bytes(L.ground[k]);
+const isG = (m, i) => (m[i >> 3] >> (7 - (i & 7))) & 1;
+const cfg = {}; L.configs.forEach(c => cfg[key(c.threshold, c.eps)] = c);
+const sweep = {}; R.sweep.forEach(r => sweep[key(r.threshold, r.eps)] = r);
+const THR = [0.1, 0.15, 0.2, 0.3], EPS = [0.4, 0.6, 0.8];
+let st = {t: 0.1, e: 0.4};
+let view = {s: 0, ox: 0, oy: 0};
+const bev = $('bev'), bc = bev.querySelector('canvas');
+const seg = (id, vals, prop) => { $(id).innerHTML = vals.map(v => `<button data-v="${v}">${v}</button>`).join('');
+  $(id).onclick = ev => { const b = ev.target.closest('button'); if (b) set({...st, [prop]: +b.dataset.v}); }; };
+seg('thr', THR, 't'); seg('eps', EPS, 'e');
+$('presets').innerHTML = [[0.1, 0.4, 'Đã chọn'], [0.15, 0.6, 'Mặc định'], [0.3, 0.8, 'F1 cao nhất']]
+  .map(([t, e, n]) => `<button data-t="${t}" data-e="${e}">${n} ${t}/${e}</button>`).join('');
+$('presets').onclick = ev => { const b = ev.target.closest('button'); if (b) set({t: +b.dataset.t, e: +b.dataset.e}); };
+
+function fit() { const W = bev.clientWidth, Hh = bev.clientHeight; view = {s: Math.min(W, Hh) / 82, ox: W / 2, oy: Hh / 2}; }
+const toS = (x, y) => [view.ox - y * view.s, view.oy - x * view.s];
+function corners(b, yaw) { const [x, y, , l, w] = b, c = Math.cos(yaw), s = Math.sin(yaw);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, d]) => { const lx = a * l / 2, ly = d * w / 2; return toS(x + lx * c - ly * s, y + lx * s + ly * c); }); }
+function poly(g, pts) { g.beginPath(); pts.forEach(([u, v], i) => i ? g.lineTo(u, v) : g.moveTo(u, v)); g.closePath(); }
+function drawBev() {
+  const W = bev.clientWidth, Hh = bev.clientHeight, dpr = devicePixelRatio || 1;
+  if (!view.s) fit();
+  bc.width = W * dpr; bc.height = Hh * dpr;
+  const g = bc.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#071a2e'; g.fillRect(0, 0, W, Hh);
+  g.strokeStyle = '#123456'; g.lineWidth = 1; g.font = '13px Hanken Grotesk, sans-serif'; g.fillStyle = '#5f84a8';
+  for (const r of [10, 20, 30, 40]) { const [u, v] = toS(0, 0); g.beginPath(); g.arc(u, v, r * view.s, 0, 7); g.stroke(); g.fillText(r + ' m', u + 4, v - r * view.s - 4); }
+  const m = masks[String(st.t)], ps = Math.max(1.2, Math.min(3, view.s / 9));
+  const groups = [['#2c5578', []], ['#8fd3ff', []], ['#ffffff', []], ['#6f8fae', []], ['#ffb400', []], ['#ff5c8a', []]];
+  for (let i = 0; i < N; i++) {
+    const g0 = isG(m, i), l = lab[i];
+    let k = l === 0 ? 0 : g0 ? 5 : l === 1 ? 1 : l === 2 ? 2 : l === 5 ? 4 : 3;
+    groups[k][1].push(i);
+  }
+  for (const [col, idx] of groups) { g.fillStyle = col;
+    for (const i of idx) { const [u, v] = toS(xy[2 * i] / 50, xy[2 * i + 1] / 50); if (u > -2 && v > -2 && u < W + 2 && v < Hh + 2) g.fillRect(u - ps / 2, v - ps / 2, ps, ps); } }
+  const c = cfg[key(st.t, st.e)];
+  for (const b of c.boxes) { poly(g, corners(b, 0));
+    if (b[5]) { g.fillStyle = 'rgba(143,211,255,.28)'; g.fill(); g.strokeStyle = '#8fd3ff'; g.lineWidth = 2; }
+    else { g.strokeStyle = '#ff5c8a'; g.lineWidth = 1.5; }
+    g.stroke(); }
+  g.setLineDash([5, 4]); g.strokeStyle = '#fff'; g.lineWidth = 1.5;
+  for (const b of L.truth) { poly(g, corners(b, b[5])); g.stroke(); }
+  g.setLineDash([]);
+  const [u0, v0] = toS(0, 0); g.fillStyle = '#ff5c8a'; g.beginPath(); g.moveTo(u0, v0 - 9); g.lineTo(u0 - 6, v0 + 6); g.lineTo(u0 + 6, v0 + 6); g.fill();
+}
+function readout() {
+  const c = cfg[key(st.t, st.e)], s = sweep[key(st.t, st.e)];
+  const f1 = c.precision + c.recall ? 2 * c.precision * c.recall / (c.precision + c.recall) : 0;
+  $('read').innerHTML = [
+    [`${c.tp + c.fp}`, `box dự đoán, ${L.truth.length} nhãn`], [`${c.tp} / ${c.fp} / ${c.fn}`, 'TP / FP / FN'],
+    [f3(c.precision), 'precision'], [f3(c.recall), 'recall'],
+    [f3(f1), 'F1 khung này'], [pct(c.low_lost), 'vật thấp bị xoá'],
+    [f3(s.f1), 'F1 seed 0–4'], [pct(s.low_obstacle_points_lost), 'vật thấp xoá, 0–4'],
+  ].map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
+}
+function set(n) {
+  st = n;
+  for (const [id, v] of [['thr', st.t], ['eps', st.e]]) $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === v));
+  $('presets').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.t === st.t && +b.dataset.e === st.e));
+  document.querySelectorAll('.heat button[data-k]').forEach(b => b.classList.toggle('on', b.dataset.k === key(st.t, st.e)));
+  readout(); drawBev();
+}
+// pan / zoom
+let drag = null; const pts = new Map();
+bev.addEventListener('pointerdown', e => { bev.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); bev.classList.add('drag'); });
+bev.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return;
+  const [px, py] = pts.get(e.pointerId);
+  if (pts.size === 1) { view.ox += e.clientX - px; view.oy += e.clientY - py; }
+  else { const o = [...pts.entries()].find(([k]) => k !== e.pointerId)[1];
+    const d0 = Math.hypot(px - o[0], py - o[1]), d1 = Math.hypot(e.clientX - o[0], e.clientY - o[1]); if (d0 > 0) zoom(d1 / d0, (e.clientX + o[0]) / 2, (e.clientY + o[1]) / 2); }
+  pts.set(e.pointerId, [e.clientX, e.clientY]); drawBev(); });
+const up = e => { pts.delete(e.pointerId); if (!pts.size) bev.classList.remove('drag'); };
+bev.addEventListener('pointerup', up); bev.addEventListener('pointercancel', up);
+function zoom(k, cx, cy) { const r = bev.getBoundingClientRect(), x = cx - r.left, y = cy - r.top;
+  const s = Math.max(2, Math.min(80, view.s * k)); k = s / view.s; view.ox = x - (x - view.ox) * k; view.oy = y - (y - view.oy) * k; view.s = s; }
+bev.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY / 400), e.clientX, e.clientY); drawBev(); }, {passive: false});
+bev.addEventListener('dblclick', () => { fit(); drawBev(); });
+let lastW = 0;
+const roBev = new ResizeObserver(() => { if (bev.clientWidth !== lastW) { lastW = bev.clientWidth; fit(); } drawBev(); }); roBev.observe(bev);
+
+// ---------- heatmaps
+function heat(id, rows, cols, val, better, fmt, tagOf) {
+  const vs = rows.flatMap(r => cols.map(c => val(r, c))), lo = Math.min(...vs), hi = Math.max(...vs);
+  let h = `<div></div>` + cols.map(c => `<div>${c.label}</div>`).join('');
+  for (const r of rows) { h += `<div>${r.label}</div>`;
+    for (const c of cols) { const v = val(r, c), t = (v - lo) / (hi - lo || 1), q = better > 0 ? t : 1 - t;
+      const bg = `color-mix(in srgb, #8fd3ff ${Math.round(15 + 85 * q)}%, #163c63)`;
+      const k = r.k && c.k ? key(r.k, c.k) : '', tag = tagOf ? tagOf(r, c) : '';
+      h += `<button class="${q < 0.45 ? 'lo' : ''}" style="background:${bg}" ${k ? `data-k="${k}"` : ''} ${tag ? `data-tag="${tag}"` : ''} aria-label="${r.label} ${c.label}: ${fmt(v)}">${fmt(v)}</button>`; } }
+  $(id).innerHTML = h;
+}
+const rowsT = THR.map(t => ({k: t, label: 'thr ' + t})), colsE = EPS.map(e => ({k: e, label: 'eps ' + e}));
+heat('heatF1', rowsT, colsE, (r, c) => sweep[key(r.k, c.k)].f1, 1, f3, (r, c) => TAGS[key(r.k, c.k)]);
+heat('heatLow', rowsT, colsE, (r, c) => sweep[key(r.k, c.k)].low_obstacle_points_lost, -1, pct, (r, c) => TAGS[key(r.k, c.k)]);
+document.querySelectorAll('#heatF1,#heatLow').forEach(el => el.onclick = ev => { const b = ev.target.closest('button[data-k]'); if (!b) return;
+  const [t, e] = b.dataset.k.split('/'); set({t: +t, e: +e}); bev.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center'}); });
+const hrows = [['Mặc định', 0.15, 0.6, H.default], ['F1 cao nhất (0–4)', 0.3, 0.8, H.tuned], ['Đã chọn', 0.1, 0.4, H.choice]];
+$('held').innerHTML = '<tr><th>Cấu hình</th><th>thr/eps</th><th>P</th><th>R</th><th>F1</th><th>IoU</th><th>vật thấp xoá</th></tr>' +
+  hrows.map(([n, t, e, s]) => `<tr class="${n === 'Đã chọn' ? 'pick' : ''}"><td>${n}</td><td>${t}/${e}</td><td>${f3(s.precision)}</td><td>${f3(s.recall)}</td><td>${f3(s.f1)}</td><td>${f3(s.mean_iou)}</td><td>${pct(s.low_obstacle_points_lost)}</td></tr>`).join('');
+
+// ---------- images
+const I = C.images;
+[['imRgb', 'rgb'], ['imDepth', 'depth'], ['imLeft', 'left_tex'], ['imMed', 'err_median'], ['imLsq', 'err_lsq'], ['imTex', 'sgbm_tex'], ['imFlat', 'sgbm_flat']].forEach(([id, k]) => $(id).src = I[k]);
+$('capDepth').textContent = `Depth thật, ${C.range[0].toFixed(2)}–${C.range[1].toFixed(2)} m`;
+$('npts').textContent = C.fullPoints.toLocaleString('vi-VN');
+
+// ---------- depth bars
+const ALIGN = ['none', 'median', 'lsq_depth', 'lsq_disparity'];
+const maxA = Math.max(...['noisy', 'relative'].flatMap(p => ALIGN.map(a => R.depth[p][a].abs_rel)));
+$('bars').innerHTML = ['noisy', 'relative'].map(p => {
+  const best = ALIGN.reduce((b, a) => R.depth[p][a].abs_rel < R.depth[p][b].abs_rel ? a : b);
+  return `<div class="grp">predictor ${p}</div><div class="bars">` + ALIGN.map(a => { const v = R.depth[p][a].abs_rel;
+    return `<div class="bar ${a === best ? 'best' : ''}"><span>${a}</span><div class="t"><i style="width:${(v / maxA * 100).toFixed(1)}%"></i></div><em>${v.toFixed(4)}</em></div>`; }).join('') + '</div>';
+}).join('') + `<p class="note" style="margin-top:12px">Sau căn chỉnh tốt nhất, 95 % điểm 3D vẫn sai dưới ${R.xyz.relative.xyz_p95_m.toFixed(2)} m (median ${R.xyz.relative.xyz_median_m.toFixed(2)} m).</p>`;
+$('sparse').innerHTML = '<tr><th>căn bằng</th><th>% pixel</th><th>AbsRel</th><th>xyz_p95 (m)</th></tr>' +
+  R.sparse.filter(r => r.predictor === 'relative').map(r => `<tr><td>${r.align === 'gt_dense' ? 'GT dày' : 'mỗi ' + r.row_step + ' hàng'}</td><td>${(r.anchor_fraction * 100).toFixed(2)}</td><td>${r.abs_rel.toFixed(4)}</td><td>${f3(r.xyz_p95_m)}</td></tr>`).join('');
+
+// ---------- stereo + TUM
+const S = R.stereo, sb = S.best_on_tuning_seeds;
+$('stNote').textContent = `Seed 5, numDisparities ${sb.num_disparities}, blockSize ${sb.block_size} (chọn trên seed 0–4). Seed 5–9: có kết cấu AbsRel ${S.best_heldout.abs_rel.toFixed(4)}, p95 ${S.best_heldout.xyz_p95_m.toFixed(2)} m; màu phẳng AbsRel ${S.flat_colour_heldout.abs_rel.toFixed(4)}, p95 ${S.flat_colour_heldout.xyz_p95_m.toFixed(2)} m. Không có kết cấu, mọi vị trí khớp gần như bằng nhau.`;
+const stIdx = {}; S.table.forEach(r => stIdx[r.num_disparities + '/' + r.block_size] = r);
+heat('heatSt', [16, 32, 48].map(n => ({n, label: 'nD ' + n})), [3, 5, 7, 9].map(b => ({b, label: 'blk ' + b})),
+  (r, c) => stIdx[r.n + '/' + c.b].xyz_p95_m, -1, v => v.toFixed(3), (r, c) => r.n === sb.num_disparities && c.b === sb.block_size ? 'đã chọn' : '');
+$('heatSt').style.gridTemplateColumns = '4em repeat(4,minmax(0,1fr))';
+$('tum').innerHTML = '<tr><th>% điểm</th><th>cách</th><th>AbsRel</th><th>RMSE (m)</th><th>xyz_p95 (m)</th></tr>' +
+  R.tum.map(r => `<tr class="${r.method === 'nearest' ? 'pick' : ''}"><td>${Math.round(r.fraction * 100)} %</td><td>${r.method}</td><td>${r.abs_rel.toFixed(4)}</td><td>${f3(r.rmse)}</td><td>${f3(r.xyz_p95_m)}</td></tr>`).join('');
+
+// ---------- camera point cloud (orbit)
+const P = i16(C.xyz), RGB = bytes(C.rgb), M = C.n;
+let cx = 0, cy = 0, cz = 0; for (let i = 0; i < M; i++) { cx += P[3 * i]; cy += P[3 * i + 1]; cz += P[3 * i + 2]; }
+cx /= M * 1000; cy /= M * 1000; cz /= M * 1000;
+const cols = Array.from({length: M}, (_, i) => `rgb(${RGB[3 * i]},${RGB[3 * i + 1]},${RGB[3 * i + 2]})`);
+const cl = $('cloud'), cc = cl.querySelector('canvas');
+let yaw = -0.6, pitch = 0.35, spin = !matchMedia('(prefers-reduced-motion: reduce)').matches, cdrag = null;
+function drawCloud() {
+  const W = cl.clientWidth, Hh = cl.clientHeight, dpr = devicePixelRatio || 1;
+  cc.width = W * dpr; cc.height = Hh * dpr; const g = cc.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#05121f'; g.fillRect(0, 0, W, Hh);
+  const cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), f = Math.min(W, Hh) * 1.1, dist = 9;
+  const depth = new Float32Array(M), U = new Float32Array(M), V = new Float32Array(M);
+  for (let i = 0; i < M; i++) {
+    const x = P[3 * i] / 1000 - cx, y = P[3 * i + 1] / 1000 - cy, z = P[3 * i + 2] / 1000 - cz;
+    const x1 = x * cyw + z * syw, z1 = -x * syw + z * cyw;           // yaw about the vertical (camera y) axis
+    const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;               // pitch
+    const d = z2 + dist; depth[i] = d; U[i] = W / 2 + f * x1 / d; V[i] = Hh / 2 + f * y2 / d;
+  }
+  for (let i = 0; i < M; i++) { if (depth[i] <= 0.2) continue; const s = Math.max(1.2, 14 / depth[i]); g.fillStyle = cols[i]; g.fillRect(U[i] - s / 2, V[i] - s / 2, s, s); }
+}
+let raf = 0;
+function tick() { if (spin && !cdrag) { yaw += 0.004; drawCloud(); } raf = requestAnimationFrame(tick); }
+cl.addEventListener('pointerdown', e => { cl.setPointerCapture(e.pointerId); cdrag = [e.clientX, e.clientY]; spin = false; });
+cl.addEventListener('pointermove', e => { if (!cdrag) return; yaw += (e.clientX - cdrag[0]) * 0.008; pitch = Math.max(-1.4, Math.min(1.4, pitch + (e.clientY - cdrag[1]) * 0.008)); cdrag = [e.clientX, e.clientY]; drawCloud(); });
+cl.addEventListener('pointerup', () => cdrag = null); cl.addEventListener('pointercancel', () => cdrag = null);
+const roCloud = new ResizeObserver(drawCloud); roCloud.observe(cl);
+const io = new IntersectionObserver(es => { for (const e of es) { cancelAnimationFrame(raf); if (e.isIntersecting) tick(); } }); io.observe(cl);
+
+set(st);
+}
+</script>
+</body>
+</html>
